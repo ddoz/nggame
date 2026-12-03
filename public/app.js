@@ -9,6 +9,7 @@ const CHOICE_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12'];
 
 let role = null;            // 'host' | 'player'
 let socket = null, ownId = null, rejoinKey = null, roomId = null, hostToken = null;
+let isOwner = false, roomHostless = false, createAsOwner = false; // mode HP-HP
 let players = [], phase = 'lobby', selectedGame = 'push', selectedMode = 'lokal';
 let championship = {};
 let leaving = false, retries = 0, lastSeen = Date.now();
@@ -30,18 +31,21 @@ $('#preview-cards').innerHTML = GAMES.map(g => `
 let setupMode = 'host';
 function openSetup(mode, fromQR = false) {
   setupMode = mode;
-  $('#setup-title').textContent = mode === 'host' ? 'Bikin room' : 'Gabung room';
+  $('#setup-title').textContent = mode === 'host' ? 'Bikin room' : mode === 'hphp' ? 'Bikin room HP-HP' : 'Gabung room';
   $('#setup-desc').textContent = mode === 'host'
     ? 'Halaman ini jadi layar host. Enaknya di laptop atau TV.'
-    : 'Ketik kode room dari layar host, terus nama lu. Nggak perlu daftar.';
+    : mode === 'hphp'
+      ? 'Room tanpa layar host: kamu jadi owner + pemain. Bagikan kode room ke teman, semua main dari HP masing-masing — bisa jarak jauh.'
+      : 'Ketik kode room dari layar host, terus nama lu. Nggak perlu daftar.';
   show('#room-field', mode === 'join' && !fromQR);
-  show('#name-field', mode === 'join');
-  $('#setup-submit').textContent = mode === 'host' ? 'Bikin room' : 'Gabung room';
+  show('#name-field', mode !== 'host');
+  $('#setup-submit').textContent = mode === 'host' ? 'Bikin room' : mode === 'hphp' ? 'Bikin room HP-HP' : 'Gabung room';
   $('#form-error').textContent = '';
   const d = $('#setup'); if (!d.open) d.showModal();
   if (mode === 'host') submitSetup(); // host tidak perlu input apa-apa
 }
 $('#host-cta').onclick = () => openSetup('host');
+$('#hphp-cta').onclick = () => openSetup('hphp');
 $('#join-cta').onclick = () => openSetup('join');
 $('#setup-cancel').onclick = () => $('#setup').close();
 $('#setup-form').addEventListener('submit', (e) => { e.preventDefault(); submitSetup(); });
@@ -58,6 +62,16 @@ async function submitSetup() {
       try { sessionStorage.setItem('mb-host', JSON.stringify({ roomId, token: hostToken })); } catch {}
       await connect();
       enterHost();
+    } else if (setupMode === 'hphp') {
+      role = 'player';
+      const name = $('#name-input').value.trim();
+      if (!name) throw new Error('Isi nama panggilan dulu.');
+      const r = await fetch('/api/create', { method: 'POST' });
+      if (!r.ok) throw new Error('Server gagal bikin room. Coba lagi.');
+      const data = await r.json();
+      roomId = data.id; hostToken = data.token; createAsOwner = true;
+      await connect(name);
+      enterController(name);
     } else {
       role = 'player';
       roomId = $('#room-input').value.trim().toUpperCase();
@@ -96,7 +110,8 @@ function connect(name = '') {
     leaving = false;
     const q = new URLSearchParams({
       host: role === 'host' ? '1' : '0',
-      token: role === 'host' ? hostToken : '',
+      token: (role === 'host' || createAsOwner) ? hostToken : '',
+      owner: createAsOwner ? '1' : '0',
       name: name || '', rejoin: rejoinKey || '',
     });
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -111,6 +126,8 @@ function connect(name = '') {
       if (m.type === 'welcome') {
         welcomed = true; clearTimeout(timeout);
         ownId = m.id; if (m.key) rejoinKey = m.key;
+        if (m.owner) isOwner = true;
+        if (m.hostless) roomHostless = true;
         retries = 0; show('#conn-banner', false);
         resolve();
       }
@@ -143,21 +160,37 @@ function handleMessage(m) {
     players = m.players; phase = m.phase; championship = m.championship || {};
     if (m.game) selectedGame = m.game;
     if (m.mode) selectedMode = m.mode;
+    if (typeof m.hostless === 'boolean') roomHostless = m.hostless;
+    if (m.ownerId) isOwner = (m.ownerId === ownId);
     if (role === 'host') renderHostLobby();
-    if (role === 'player') { buildControls(); updateCtrlStatus(); }
+    if (role === 'player') { buildControls(); renderOwnerPanel(); updateCtrlStatus(); if (selectedGame === 'laut' && remoteState) renderLautPanel(remoteState); }
   }
   else if (m.type === 'start') {
     phase = 'playing'; selectedGame = m.game; selectedMode = m.mode;
-    remoteState = null; answeredQ = -1;
+    remoteState = null; answeredQ = -1; lautShips = []; lautReadySent = false;
     if (role === 'host') startHostStage(m);
-    else { buildControls(); show('#mini-canvas', selectedMode === 'remote'); $('#ctrl-result').classList.add('hidden'); updateCtrlStatus('Ronde mulai! Lihat layar host.'); }
+    else {
+      buildControls();
+      const fullView = selectedMode === 'remote' || roomHostless;
+      show('#mini-canvas', fullView && selectedGame !== 'laut');
+      $('#mini-canvas').classList.toggle('full', fullView);
+      show('#laut-panel', selectedGame === 'laut');
+      $('#ctrl-result').classList.add('hidden');
+      updateCtrlStatus(selectedGame === 'laut' ? 'Susun armadamu diam-diam…' : roomHostless ? 'Ronde mulai! Lihat layar HP kamu.' : 'Ronde mulai! Lihat layar host.');
+    }
   }
   else if (m.type === 'state') {
     remoteState = m.state;
-    if (role === 'player') {
-      const c = $('#mini-canvas');
-      if (selectedMode === 'remote' && c) drawMini(c.getContext('2d'), m.state, c.width, c.height);
-      updateCtrlFromState(m.state);
+    if (role === 'player' && m.state) {
+      if (m.state.game === 'laut') {
+        // Perang Laut: render penuh via panel DOM (grid gampang di-tap).
+        show('#mini-canvas', false); show('#laut-panel'); renderLautPanel(m.state);
+      } else if (selectedMode === 'remote' || roomHostless) {
+        const c = $('#mini-canvas');
+        show('#mini-canvas');
+        drawMini(c.getContext('2d'), m.state, c.width, c.height, ownId);
+        updateCtrlFromState(m.state);
+      }
     }
     // host remote: render di loop rAF dari remoteState
   }
@@ -177,14 +210,15 @@ function handleMessage(m) {
       const el = $('#ctrl-result');
       el.textContent = m.label || (win ? 'LU MENANG! 🎉' : 'Ronde kelar.');
       el.classList.remove('hidden');
-      updateCtrlStatus('Ronde kelar. Tunggu host mulai lagi.');
-      show('#mini-canvas', false);
+      updateCtrlStatus(isOwner ? 'Ronde kelar. Kamu bisa mulai lagi dari panel owner.' : roomHostless ? 'Ronde kelar. Tunggu owner mulai lagi.' : 'Ronde kelar. Tunggu host mulai lagi.');
+      show('#mini-canvas', false); show('#laut-panel', false);
+      renderOwnerPanel();
     }
   }
   else if (m.type === 'reset') {
     phase = 'lobby'; localGame = null; remoteState = null; cancelAnimationFrame(raf);
     if (role === 'host') { show('#stage', false); show('#result', false); show('#lobby'); $('#host-title').textContent = 'Kumpulin temen dulu.'; renderHostLobby(); }
-    else { $('#ctrl-result').classList.add('hidden'); show('#mini-canvas', false); updateCtrlStatus('Balik ke lobby. Tunggu host mulai ronde.'); }
+    else { $('#ctrl-result').classList.add('hidden'); show('#mini-canvas', false); show('#laut-panel', false); renderOwnerPanel(); updateCtrlStatus(roomHostless ? 'Balik ke lobby. Tunggu owner mulai ronde.' : 'Balik ke lobby. Tunggu host mulai ronde.'); }
   }
   else if (m.type === 'react') showReaction(m.emoji);
   else if (m.type === 'hostaway' && role === 'player') updateCtrlStatus('Layar host putus… tunggu dia nyambung lagi.');
@@ -208,6 +242,7 @@ function buildPicker() {
     </button>`).join('');
   el.querySelectorAll('.pick-card').forEach(b => b.onclick = () => {
     selectedGame = b.dataset.game;
+    if (gameMeta(selectedGame).serverOnly) selectedMode = 'remote'; // Perang Laut wajib server-authoritative
     send({ type: 'select', game: selectedGame, mode: selectedMode });
     buildPicker(); renderHostLobby();
   });
@@ -320,7 +355,7 @@ async function enterController(name) {
 }
 function updateCtrlStatus(txt) {
   if (txt) { $('#ctrl-status').textContent = txt; return; }
-  if (phase === 'lobby') $('#ctrl-status').textContent = 'Udah masuk. Cek nama lu di layar host.';
+  if (phase === 'lobby') $('#ctrl-status').textContent = roomHostless ? 'Udah masuk room HP-HP. Tunggu owner mulai ronde.' : 'Udah masuk. Cek nama lu di layar host.';
 }
 function updateCtrlFromState(state) {
   if (!state) return;
@@ -387,6 +422,155 @@ function buildControls() {
 function sendInput(withDash = false) {
   send({ type: 'input', x: inputState.x, y: inputState.y, dash: withDash, hold: inputState.hold });
 }
+
+// ---------------- OWNER PANEL (mode HP-HP) ----------------
+function renderOwnerPanel() {
+  const panel = $('#owner-panel');
+  if (!panel) return;
+  const mine = role === 'player' && isOwner;
+  show('#owner-panel', mine);
+  if (!mine) return;
+  $('#owner-room-code').textContent = roomId || '';
+  $('#owner-join-link').textContent = `${location.origin}/?room=${roomId}`;
+  const pk = $('#owner-picker');
+  pk.innerHTML = GAMES.map(g => `
+    <button class="pick-card ${g.id === selectedGame ? 'sel' : ''}" data-ogame="${g.id}">
+      <b>${g.name}</b><small>${g.cat} · ${g.players[0]}–${g.players[1]} pemain${g.serverOnly ? ' · khusus online' : ''}</small>
+    </button>`).join('');
+  pk.querySelectorAll('[data-ogame]').forEach(b => b.onclick = () => {
+    selectedGame = b.dataset.ogame; selectedMode = 'remote';
+    send({ type: 'select', game: selectedGame, mode: 'remote' });
+    renderOwnerPanel();
+  });
+  const need = gameMeta(selectedGame).players[0] || 2;
+  const max = gameMeta(selectedGame).players[1] || 8;
+  const n = players.filter(p => p.connected).length;
+  const okCount = n >= need && n <= max;
+  $('#owner-start').disabled = !okCount || phase === 'playing';
+  $('#owner-start').textContent = phase === 'results' ? 'Main lagi' : 'Mulai ronde';
+  $('#owner-hint').textContent = phase === 'playing' ? 'Ronde lagi jalan…' : okCount ? `${n} pemain di room. Siap!` : n < need ? `Butuh minimal ${need} pemain (sekarang ${n}).` : `Game ini maksimal ${max} pemain (sekarang ${n}).`;
+}
+$('#owner-start').onclick = () => send({ type: 'start' });
+$('#owner-reset').onclick = () => send({ type: 'reset' });
+
+// ---------------- PERANG LAUT (panel HP) ----------------
+const LAUT_SIZES_CLIENT = [4, 3, 3, 2];
+let lautShips = [];          // susunan lokal: [ [[x,y],...], ... ]
+let lautOrientH = true;      // true = horizontal
+let lautReadySent = false;
+
+const lautKey = (x, y) => `${x},${y}`;
+function lautRemaining() {
+  const rem = [...LAUT_SIZES_CLIENT];
+  for (const s of lautShips) { const i = rem.indexOf(s.length); if (i !== -1) rem.splice(i, 1); }
+  return rem;
+}
+function lautLocalValid(ships) {
+  const used = new Set();
+  for (const s of ships) for (const [x, y] of s) {
+    if (x < 0 || x > 7 || y < 0 || y > 7 || used.has(lautKey(x, y))) return false;
+    used.add(lautKey(x, y));
+  }
+  return true;
+}
+function lautSendPlace() { send({ type: 'action', action: 'place', ships: lautShips }); }
+function lautRandomShips() {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const ships = [];
+    let okAll = true;
+    for (const size of LAUT_SIZES_CLIENT) {
+      let placed = false;
+      for (let t = 0; t < 200 && !placed; t++) {
+        const h = Math.random() < 0.5;
+        const x = Math.floor(Math.random() * 8), y = Math.floor(Math.random() * 8);
+        const cells = Array.from({ length: size }, (_, i) => h ? [x + i, y] : [x, y + i]);
+        if (lautLocalValid([...ships, cells])) { ships.push(cells); placed = true; }
+      }
+      if (!placed) { okAll = false; break; }
+    }
+    if (okAll) return ships;
+  }
+  return [];
+}
+function lautGridEl(el, cellState, onTap) {
+  el.innerHTML = '';
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'lcell ' + (cellState(x, y) || '');
+    b.dataset.x = x; b.dataset.y = y;
+    const st = cellState(x, y);
+    b.textContent = st === 'miss' ? '·' : st === 'hit' ? '✕' : st === 'sunk' ? '💥' : '';
+    if (onTap) b.onclick = () => onTap(x, y);
+    el.appendChild(b);
+  }
+}
+function renderLautPanel(state) {
+  if (!state || state.game !== 'laut') return;
+  const inGame = phase === 'playing';
+  show('#laut-panel', inGame || phase === 'results');
+  if (!inGame) return;
+  // Sinkronkan susunan lokal dengan server (selama belum SIAP)
+  if (state.phase === 'placement' && !state.myReady) {
+    const serverShips = (state.myShips || []).map(s => s.cells);
+    if (JSON.stringify(serverShips) !== JSON.stringify(lautShips) && document.activeElement?.classList?.contains('lcell') === false) {
+      // Hanya adopsi dari server saat lokal masih kosong (mis. reconnect)
+      if (!lautShips.length && serverShips.length) lautShips = serverShips;
+    }
+  }
+  const status = $('#laut-status');
+  show('#laut-place-ui', state.phase === 'placement');
+  show('#laut-battle-ui', state.phase !== 'placement');
+  if (state.phase === 'placement') {
+    status.textContent = state.myReady
+      ? (state.oppReady ? 'Dua-duanya siap…' : 'Susunanmu terkunci ✓ — menunggu lawan SIAP…')
+      : 'Susun armadamu: pilih ukuran kapal, tap grid buat naruh. Lawan TIDAK bisa lihat susunanmu.';
+    const rem = lautRemaining();
+    $('#laut-ships').innerHTML = LAUT_SIZES_CLIENT.map((sz, i) => {
+      const usedCount = LAUT_SIZES_CLIENT.slice(0, i + 1).filter(v => v === sz).length;
+      const placedCount = lautShips.filter(s => s.length === sz).length;
+      const doneShip = placedCount >= usedCount;
+      return `<span class="lship ${doneShip ? 'done' : ''}">${'▮'.repeat(sz)} ${sz}</span>`;
+    }).join(' ');
+    $('#laut-orient').textContent = lautOrientH ? 'horizontal' : 'vertikal';
+    const shipCells = new Map();
+    lautShips.forEach(s => s.forEach(([x, y]) => shipCells.set(lautKey(x, y), 'ship')));
+    lautGridEl($('#laut-place-grid'), (x, y) => shipCells.get(lautKey(x, y)) || '', (x, y) => {
+      if (state.myReady) return;
+      // Tap sel kapal yang sudah terpasang -> angkat kapal itu lagi
+      const si = lautShips.findIndex(s => s.some(([cx, cy]) => cx === x && cy === y));
+      if (si !== -1) { lautShips.splice(si, 1); lautSendPlace(); renderLautPanel(state); return; }
+      const size = lautRemaining()[0];
+      if (!size) { toast('Semua kapal sudah terpasang. Pencet SIAP!'); return; }
+      const cells = Array.from({ length: size }, (_, i) => lautOrientH ? [x + i, y] : [x, y + i]);
+      if (!lautLocalValid([...lautShips, cells])) { toast('Nggak muat / nabrak kapal lain di situ.'); return; }
+      lautShips.push(cells); lautSendPlace(); renderLautPanel(state);
+    });
+    $('#laut-ready').disabled = !(lautRemaining().length === 0) || state.myReady;
+  } else {
+    const myTurn = state.turn === ownId;
+    status.textContent = state.phase === 'done'
+      ? (state.label || 'Selesai!')
+      : myTurn ? '🎯 Giliranmu — tap grid lawan buat nembak! KENA = nembak lagi.' : '⏳ Menunggu lawan menembak…';
+    // Grid lawan (target)
+    const shotMap = new Map((state.myShots || []).map(s => [lautKey(s.x, s.y), s.result]));
+    for (const s of state.oppSunk || []) for (const [x, y] of s.cells) shotMap.set(lautKey(x, y), 'sunk');
+    lautGridEl($('#laut-target'), (x, y) => shotMap.get(lautKey(x, y)) || '', (x, y) => {
+      if (state.phase !== 'battle' || state.turn !== ownId) return;
+      if (shotMap.has(lautKey(x, y))) return;
+      send({ type: 'action', action: 'shoot', x, y });
+      navigator.vibrate?.(25);
+    });
+    // Grid sendiri
+    const incMap = new Map((state.incoming || []).map(s => [lautKey(s.x, s.y), s.result]));
+    const ownMap = new Map();
+    for (const s of state.myShips || []) s.cells.forEach(([x, y], ci) => ownMap.set(lautKey(x, y), s.hits[ci] ? (s.sunk ? 'sunk' : 'hit') : 'ship'));
+    lautGridEl($('#laut-own'), (x, y) => ownMap.get(lautKey(x, y)) || incMap.get(lautKey(x, y)) || '', null);
+  }
+}
+$('#laut-rotate').onclick = () => { lautOrientH = !lautOrientH; $('#laut-orient').textContent = lautOrientH ? 'horizontal' : 'vertikal'; if (remoteState) renderLautPanel(remoteState); };
+$('#laut-random').onclick = () => { lautShips = lautRandomShips(); lautSendPlace(); if (remoteState) renderLautPanel(remoteState); };
+$('#laut-clear').onclick = () => { lautShips = []; lautReadySent = false; lautSendPlace(); if (remoteState) renderLautPanel(remoteState); };
+$('#laut-ready').onclick = () => { lautReadySent = true; send({ type: 'action', action: 'ready' }); };
 // Floating joystick: tempel jempol di mana saja di zona kiri
 (() => {
   const zone = $('#stick-zone'), base = $('#stick-base'), knob = $('#stick-knob');
@@ -433,6 +617,7 @@ function showReaction(emoji) {
 function backHome() {
   try { socket && socket.close(); } catch {}
   socket = null; role = null; localGame = null; remoteState = null;
+  isOwner = false; roomHostless = false; createAsOwner = false; hostToken = null; lautShips = [];
   cancelAnimationFrame(raf);
   show('#host-view', false); show('#controller', false); show('#home');
   show('#conn-banner', false);

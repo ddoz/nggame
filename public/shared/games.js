@@ -13,6 +13,9 @@
 // per pemain (dipakai untuk skor kejuaraan antar-ronde).
 // ============================================================
 
+import { createLaut, stepLaut, sanitizeFor as lautSanitizeFor } from './laut.js';
+export { applyLautAction } from './laut.js';
+
 export const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c', '#e67e22', '#fd79a8'];
 
 // ---------------- Bank soal Kuis Cepat ----------------
@@ -318,6 +321,14 @@ export const GAMES = [
     controller: { buttons: ['TAP!'] },
     create: createReaction, step: stepReaction,
   },
+  {
+    id: 'laut', name: 'Perang Laut', cat: 'Duel', players: [2, 2],
+    desc: 'Susun armada diam-diam di HP, lalu tebak & tembak kapal lawan. Khusus mode Remote / HP-HP.',
+    rules: 'Grid 8x8, armada 4+3+3+2. Susun kapal di HP sendiri (tap / Putar / Acak), pencet SIAP. Giliran menembak 1 sel; KENA boleh nembak lagi. Tenggelamkan semua kapal lawan buat menang (+300).',
+    controller: { board: true },
+    serverOnly: true, // wajib server-authoritative (remote / HP-HP), tidak ada mode lokal
+    create: createLaut, step: stepLaut,
+  },
 ];
 
 export const gameMeta = (id) => GAMES.find(g => g.id === id) || GAMES[0];
@@ -335,10 +346,20 @@ export function stepGame(state, inputs, dt) {
 // Salinan state yang aman dikirim ke HP pemain (jawaban kuis disembunyikan
 // selama fase soal, ditampilkan saat reveal).
 export function sanitizeState(state) {
-  if (!state || state.game !== 'quiz') return state;
+  if (!state) return state;
+  if (state.game === 'laut') return lautSanitizeFor(state, null); // versi penonton: tanpa posisi kapal utuh
+  if (state.game !== 'quiz') return state;
   const copy = JSON.parse(JSON.stringify(state));
   // Jawaban benar tidak pernah dikirim ke HP (host menerima state penuh).
   // Jawaban soal aktif saat reveal tersedia lewat copy.lastCorrect.
   copy.questions = copy.questions.map(qq => ({ q: qq.q, options: qq.options }));
   return copy;
+}
+
+// Sanitasi per pemain: Perang Laut disaring per pemain (kapal lawan yang
+// belum tenggelam tidak pernah terkirim); game lain sama seperti sanitizeState.
+export function sanitizeStateFor(state, playerId) {
+  if (!state) return state;
+  if (state.game === 'laut') return lautSanitizeFor(state, playerId);
+  return sanitizeState(state);
 }

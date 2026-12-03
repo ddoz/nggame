@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
-import { GAMES, gameMeta, createGame, stepGame, sanitizeState, COLORS } from './public/shared/games.js';
+import { GAMES, gameMeta, createGame, stepGame, sanitizeState, sanitizeStateFor, applyLautAction, COLORS } from './public/shared/games.js';
 
 const PORT = process.env.PORT || 3100;
 const ROOT = fileURLToPath(new URL('./public/', import.meta.url));
@@ -31,6 +31,7 @@ function createRoom() {
   let id; do { id = newRoomId(); } while (rooms.has(id));
   const room = {
     id, token: newKey(), hostWs: null, hostSeen: 0,
+    ownerId: null, hostless: false, // mode HP-HP: tanpa host, pemain pertama = owner
     players: new Map(), // playerId -> {id,name,color,key,ws,connected}
     game: 'push', mode: 'lokal', phase: 'lobby',
     championship: {},   // playerId -> total poin lintas ronde
@@ -42,8 +43,8 @@ function createRoom() {
 }
 
 const playerList = (room) => [...room.players.values()].filter(p => p.connected || p.ws)
-  .map(p => ({ id: p.id, name: p.name, color: p.color, connected: !!p.ws, score: room.championship[p.id] || 0 }));
-const rosterMsg = (room) => ({ type: 'roster', players: playerList(room), phase: room.phase, game: room.game, mode: room.mode, championship: room.championship });
+  .map(p => ({ id: p.id, name: p.name, color: p.color, connected: !!p.ws, owner: p.id === room.ownerId, score: room.championship[p.id] || 0 }));
+const rosterMsg = (room) => ({ type: 'roster', players: playerList(room), phase: room.phase, game: room.game, mode: room.mode, championship: room.championship, ownerId: room.ownerId, hostless: room.hostless });
 
 function send(ws, msg) { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(msg)); } catch {} } }
 function broadcast(room, msg, except = null) {
@@ -51,6 +52,16 @@ function broadcast(room, msg, except = null) {
   for (const p of room.players.values()) if (p.ws && p.ws !== except) send(p.ws, msg);
 }
 function broadcastRoster(room) { broadcast(room, rosterMsg(room)); }
+
+// Broadcast state remote: host dapat state penuh — KECUALI Perang Laut,
+// host pun hanya dapat versi penonton (tanpa posisi kapal yang utuh).
+// Tiap pemain dapat state tersanitasi khusus untuknya.
+function broadcastStates(room) {
+  if (!room.state) return;
+  const hostState = room.state.game === 'laut' ? sanitizeStateFor(room.state, null) : room.state;
+  send(room.hostWs, { type: 'state', state: hostState });
+  for (const p of room.players.values()) if (p.ws) send(p.ws, { type: 'state', state: sanitizeStateFor(room.state, p.id) });
+}
 
 // ---------- Remote mode: simulasi di server ----------
 function startRemoteRound(room) {
@@ -75,13 +86,8 @@ function startRemoteRound(room) {
       if (pid && room.inputs[pid] && room.state.game !== 'push') room.inputs[pid] = {};
     }
     acc += dtReal;
-    // Broadcast state ~20x/detik (host penuh, HP tersanitasi)
-    if (acc >= 0.05) {
-      acc = 0;
-      send(room.hostWs, { type: 'state', state: room.state });
-      const safe = sanitizeState(room.state);
-      for (const p of room.players.values()) if (p.ws) send(p.ws, { type: 'state', state: safe });
-    }
+    // Broadcast state ~20x/detik (host penuh / penonton, HP tersanitasi per pemain)
+    if (acc >= 0.05) { acc = 0; broadcastStates(room); }
     if (room.state.finished) finishRemoteRound(room);
   }, 25);
 }
@@ -110,6 +116,46 @@ function stopRound(room) {
   clearInterval(room.loop); room.loop = null;
   clearTimeout(room.countdownTimer);
   room.state = null; room.inputs = {};
+}
+
+// Pilih game/mode. Game serverOnly (Perang Laut) selalu dipaksa mode remote;
+// room hostless (HP-HP) juga selalu remote (tidak ada host yang mensimulasi).
+function doSelect(room, m) {
+  if (GAMES.some(g => g.id === m.game)) room.game = m.game;
+  if (m.mode === 'lokal' || m.mode === 'remote') room.mode = m.mode;
+  if (room.hostless || gameMeta(room.game).serverOnly) room.mode = 'remote';
+  broadcastRoster(room);
+}
+
+// Mulai ronde. Dipakai host (lokal/remote) maupun owner HP-HP (remote saja).
+// Mengembalikan false bila ditolak (pesan error sudah dikirim ke pemanggil).
+function doStart(room, callerWs, m) {
+  const meta = gameMeta(room.game);
+  const count = [...room.players.values()].filter(p => p.ws).length;
+  if (count < (meta.players[0] || 2)) { send(callerWs, { type: 'error', message: 'Pemain belum cukup' }); return false; }
+  if (count > (meta.players[1] || 8)) { send(callerWs, { type: 'error', message: `Game ini maksimal ${meta.players[1]} pemain` }); return false; }
+  if (room.hostless && room.mode !== 'remote') { send(callerWs, { type: 'error', message: 'Mode HP-HP selalu pakai server (remote).' }); return false; }
+  stopRound(room);
+  room.timeScale = Math.min(50, Math.max(1, Number(m.timeScale) || 1));
+  room.gameOpts = (m.options && typeof m.options === 'object') ? m.options : {};
+  room.phase = 'playing';
+  if (room.mode === 'remote') {
+    broadcast(room, { type: 'start', game: room.game, mode: room.mode, players: playerList(room) });
+    // Countdown 3 detik (dipersingkat proporsional saat timeScale besar untuk test)
+    const cd = Math.round(3000 / room.timeScale);
+    room.countdownTimer = setTimeout(() => { if (room.phase === 'playing') startRemoteRound(room); }, cd);
+  } else {
+    // Mode lokal: host yang simulasi; server cuma umumkan start.
+    broadcast(room, { type: 'start', game: room.game, mode: room.mode, players: playerList(room) });
+  }
+  broadcastRoster(room);
+  return true;
+}
+
+function doReset(room) {
+  stopRound(room); room.phase = 'lobby';
+  broadcast(room, { type: 'reset' });
+  broadcastRoster(room);
 }
 
 // ---------- HTTP ----------
@@ -170,7 +216,9 @@ wss.on('connection', (ws, req, roomId, q) => {
     room.hostWs = ws; room.hostSeen = Date.now();
     send(ws, { type: 'welcome', id: 'host', roomId, isHost: true });
     send(ws, rosterMsg(room));
-    if (room.phase === 'playing' && room.mode === 'remote' && room.state) send(ws, { type: 'state', state: room.state });
+    if (room.phase === 'playing' && room.mode === 'remote' && room.state) {
+      send(ws, { type: 'state', state: room.state.game === 'laut' ? sanitizeStateFor(room.state, null) : room.state });
+    }
   } else {
     // Rejoin pakai key
     const rejoin = q.get('rejoin');
@@ -187,11 +235,18 @@ wss.on('connection', (ws, req, roomId, q) => {
       room.players.set(player.id, player);
       if (!(player.id in room.championship)) room.championship[player.id] = 0;
     }
+    // Klaim OWNER (mode HP-HP): koneksi pemain pertama dengan token room
+    // dari POST /api/create menjadi owner — bisa pilih game & mulai ronde
+    // dari HP, tanpa koneksi host sama sekali.
+    const claimsOwner = q.get('owner') === '1' && q.get('token') === room.token;
+    if (claimsOwner && !room.ownerId) {
+      room.ownerId = player.id; room.hostless = true; room.mode = 'remote';
+    }
     if (player.ws && player.ws !== ws) { try { player.ws.close(); } catch {} }
     player.ws = ws; player.connected = true;
-    send(ws, { type: 'welcome', id: player.id, key: player.key, roomId, isHost: false, game: room.game, mode: room.mode });
+    send(ws, { type: 'welcome', id: player.id, key: player.key, roomId, isHost: false, owner: player.id === room.ownerId, hostless: room.hostless, game: room.game, mode: room.mode });
     send(ws, rosterMsg(room));
-    if (room.phase === 'playing' && room.mode === 'remote' && room.state) send(ws, { type: 'state', state: sanitizeState(room.state) });
+    if (room.phase === 'playing' && room.mode === 'remote' && room.state) send(ws, { type: 'state', state: sanitizeStateFor(room.state, player.id) });
     broadcastRoster(room);
   }
 
@@ -202,26 +257,9 @@ wss.on('connection', (ws, req, roomId, q) => {
     // ---- Pesan dari HOST ----
     if (isHost) {
       if (m.type === 'select') {
-        if (GAMES.some(g => g.id === m.game)) room.game = m.game;
-        if (m.mode === 'lokal' || m.mode === 'remote') room.mode = m.mode;
-        broadcastRoster(room);
+        doSelect(room, m);
       } else if (m.type === 'start') {
-        const count = [...room.players.values()].filter(p => p.ws).length;
-        if (count < (gameMeta(room.game).players[0] || 2)) { send(ws, { type: 'error', message: 'Pemain belum cukup' }); return; }
-        stopRound(room);
-        room.timeScale = Math.min(50, Math.max(1, Number(m.timeScale) || 1));
-        room.gameOpts = (m.options && typeof m.options === 'object') ? m.options : {};
-        room.phase = 'playing';
-        if (room.mode === 'remote') {
-          broadcast(room, { type: 'start', game: room.game, mode: room.mode, players: playerList(room) });
-          // Countdown 3 detik (dipersingkat proporsional saat timeScale besar untuk test)
-          const cd = Math.round(3000 / room.timeScale);
-          room.countdownTimer = setTimeout(() => { if (room.phase === 'playing') startRemoteRound(room); }, cd);
-        } else {
-          // Mode lokal: host yang simulasi; server cuma umumkan start.
-          broadcast(room, { type: 'start', game: room.game, mode: room.mode, players: playerList(room) });
-        }
-        broadcastRoster(room);
+        doStart(room, ws, m);
       } else if (m.type === 'result' && room.mode === 'lokal') {
         // Host (lokal) melaporkan hasil ronde -> catat skor kejuaraan & broadcast.
         room.phase = 'results';
@@ -233,9 +271,7 @@ wss.on('connection', (ws, req, roomId, q) => {
         });
         broadcastRoster(room);
       } else if (m.type === 'reset') {
-        stopRound(room); room.phase = 'lobby';
-        broadcast(room, { type: 'reset' });
-        broadcastRoster(room);
+        doReset(room);
       } else if (m.type === 'kick') {
         const p = room.players.get(m.playerId);
         if (p) { if (p.ws) { send(p.ws, { type: 'closed', reason: 'kicked' }); try { p.ws.close(); } catch {} } room.players.delete(p.id); delete room.championship[p.id]; broadcastRoster(room); }
@@ -253,6 +289,25 @@ wss.on('connection', (ws, req, roomId, q) => {
 
     // ---- Pesan dari PEMAIN ----
     if (!player) return;
+    const isOwner = room.ownerId && player.id === room.ownerId;
+    if (isOwner && m.type === 'select') { doSelect(room, m); return; }
+    if (isOwner && m.type === 'start') { doStart(room, ws, m); return; }
+    if (isOwner && m.type === 'reset') { doReset(room); return; }
+    if (isOwner && m.type === 'kick' && m.playerId !== player.id) {
+      const p = room.players.get(m.playerId);
+      if (p) { if (p.ws) { send(p.ws, { type: 'closed', reason: 'kicked' }); try { p.ws.close(); } catch {} } room.players.delete(p.id); delete room.championship[p.id]; broadcastRoster(room); }
+      return;
+    }
+    if (m.type === 'action') {
+      // Aksi game turn-based (Perang Laut) — hanya server-authoritative.
+      if (room.mode === 'remote' && room.state && room.state.game === 'laut' && room.phase === 'playing') {
+        const r = applyLautAction(room.state, player.id, m);
+        if (!r.ok) { send(ws, { type: 'error', message: r.error || 'Aksi ditolak server.' }); return; }
+        broadcastStates(room);
+        if (room.state.finished) finishRemoteRound(room);
+      }
+      return;
+    }
     if (m.type === 'input') {
       const inp = { x: Number(m.x) || 0, y: Number(m.y) || 0, dash: !!m.dash, hold: !!m.hold };
       if (room.mode === 'remote' && room.state) {
@@ -279,7 +334,17 @@ wss.on('connection', (ws, req, roomId, q) => {
     if (isHost) {
       if (room.hostWs === ws) { room.hostWs = null; room.hostSeen = Date.now(); broadcast(room, { type: 'hostaway' }); }
     } else if (player) {
-      if (player.ws === ws) { player.ws = null; player.connected = false; broadcastRoster(room); }
+      if (player.ws === ws) {
+        player.ws = null; player.connected = false;
+        // Owner HP-HP putus -> kepemilikan pindah ke pemain tertua berikutnya
+        // yang masih tersambung. Ronde server-authoritative yang sedang
+        // berjalan TIDAK mati (simulasi ada di server, bukan di HP owner).
+        if (room.ownerId === player.id) {
+          const next = [...room.players.values()].find(p => p.id !== player.id && p.ws);
+          if (next) room.ownerId = next.id;
+        }
+        broadcastRoster(room);
+      }
       // Pemain dipertahankan 60 detik untuk rejoin; dibersihkan oleh GC di bawah.
       player.leftAt = Date.now();
     }

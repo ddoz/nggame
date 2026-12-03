@@ -19,11 +19,12 @@
   </header>
   <div class="actions">
     <button id="host-cta" class="big-btn host"><b>Bikin room</b><small>Pencet ini di laptop / TV (jadi layar host)</small></button>
+    <button id="hphp-cta" class="big-btn hphp"><b>Main HP-HP</b><small>Tanpa layar host — semua main dari HP, bisa jarak jauh</small></button>
     <button id="join-cta" class="big-btn join"><b>Gabung room</b><small>Dari HP, pakai kode room</small></button>
   </div>
-  <ul class="facts"><li>2–8 pemain</li><li>Langsung di browser</li><li>Gratis</li><li>Mode lokal &amp; remote</li></ul>
+  <ul class="facts"><li>2–8 pemain</li><li>Langsung di browser</li><li>Gratis</li><li>Mode lokal, remote &amp; HP-HP</li></ul>
   <section class="games-preview">
-    <h2>3 game pembuka</h2>
+    <h2>Game yang bisa dimainkan</h2>
     <div id="preview-cards" class="cards"></div>
   </section>
 </main>
@@ -119,6 +120,39 @@
   <p id="ctrl-status" class="ctrl-status">Udah masuk. Cek nama lu di layar host.</p>
   <canvas id="mini-canvas" width="640" height="300" class="hidden"></canvas>
   <div id="ctrl-result" class="ctrl-result hidden"></div>
+
+  <!-- Panel OWNER (mode HP-HP): pilih game & mulai ronde dari HP -->
+  <section id="owner-panel" class="owner-panel hidden">
+    <span class="tag">👑 Kamu owner room ini</span>
+    <p class="muted small-note">Bagikan kode room <b id="owner-room-code"></b> ke teman (atau link <span id="owner-join-link"></span>). Pilih game, lalu mulai dari sini — nggak perlu layar host.</p>
+    <div id="owner-picker" class="picker"></div>
+    <div class="row left">
+      <button class="btn hot" id="owner-start" disabled>Mulai ronde</button>
+      <button class="btn plain" id="owner-reset">Ke lobby</button>
+    </div>
+    <p class="muted" id="owner-hint"></p>
+  </section>
+
+  <!-- Panel PERANG LAUT (placement + battle, grid DOM biar gampang di-tap) -->
+  <section id="laut-panel" class="laut-panel hidden">
+    <p id="laut-status" class="laut-status"></p>
+    <div id="laut-place-ui">
+      <div class="laut-ships-row"><span>Kapal: </span><span id="laut-ships"></span></div>
+      <div id="laut-place-grid" class="lgrid"></div>
+      <div class="row left">
+        <button class="btn plain small" id="laut-rotate">↻ Putar (<span id="laut-orient">—</span>)</button>
+        <button class="btn plain small" id="laut-random">🎲 Acak</button>
+        <button class="btn plain small" id="laut-clear">Reset</button>
+        <button class="btn hot small" id="laut-ready" disabled>SIAP ⚓</button>
+      </div>
+    </div>
+    <div id="laut-battle-ui" class="hidden">
+      <h4 class="laut-h">Grid lawan — tap buat nembak 🎯</h4>
+      <div id="laut-target" class="lgrid"></div>
+      <h4 class="laut-h">Grid kamu</h4>
+      <div id="laut-own" class="lgrid"></div>
+    </div>
+  </section>
 
   <div id="controls" class="controls">
     <div id="stick-zone" class="stick-zone hidden">

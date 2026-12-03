@@ -123,18 +123,94 @@ function drawReaction(ctx, state, W, H, mini = false) {
   }
 }
 
+// ---------------- PERANG LAUT ----------------
+// Grid digambar dari state TERSANITASI: sel kapal yang belum tenggelam
+// tidak pernah ada di data, jadi renderer tidak bisa membocorkannya.
+function lautCellMark(ctx, cx, cy, cell, mark) {
+  // mark: 'miss' | 'hit' | 'sunk' | 'ship'
+  if (mark === 'ship') { ctx.fillStyle = '#7fd14f'; ctx.fillRect(cx + 2, cy + 2, cell - 4, cell - 4); }
+  if (mark === 'sunk') { ctx.fillStyle = '#8e2418'; ctx.fillRect(cx + 1, cy + 1, cell - 2, cell - 2); }
+  ctx.fillStyle = mark === 'miss' ? 'rgba(255,255,255,.75)' : '#fff';
+  ctx.beginPath();
+  if (mark === 'miss') ctx.arc(cx + cell / 2, cy + cell / 2, cell * 0.11, 0, Math.PI * 2);
+  else if (mark === 'hit' || mark === 'sunk') {
+    ctx.fillRect(cx + cell * 0.32, cy + cell * 0.32, cell * 0.36, cell * 0.36);
+    return;
+  } else return;
+  ctx.fill();
+}
+// marks: Map "x,y" -> mark. shipCells: Set "x,y" kapal utuh (hanya grid sendiri / yang tenggelam).
+function drawLautGrid(ctx, ox, oy, cell, marks, shipCells) {
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const cx = ox + x * cell, cy = oy + y * cell, k = `${x},${y}`;
+    ctx.fillStyle = (x + y) % 2 ? '#274b6d' : '#2d557c';
+    ctx.fillRect(cx, cy, cell - 1, cell - 1);
+    if (shipCells && shipCells.has(k)) lautCellMark(ctx, cx, cy, cell, 'ship');
+    const m = marks && marks.get(k);
+    if (m) lautCellMark(ctx, cx, cy, cell, m);
+  }
+}
+const marksOf = (shots) => new Map((shots || []).map(s => [`${s.x},${s.y}`, s.result]));
+const cellsSet = (ships) => new Set((ships || []).flatMap(s => s.cells.map(([x, y]) => `${x},${y}`)));
+
+function drawLautSpectator(ctx, state, W, H) {
+  ctx.fillStyle = '#14232f'; ctx.fillRect(0, 0, W, H);
+  const phaseLabel = state.phase === 'placement' ? 'Fase susun kapal…' : state.phase === 'battle' ? 'Fase tembak!' : (state.label || 'Selesai');
+  text(ctx, `PERANG LAUT — ${phaseLabel}`, W / 2, 26, 21, '#f4ce6b');
+  const boards = state.boards || [];
+  const cell = Math.max(14, Math.min(26, Math.floor((H - 190) / 8)));
+  const gridW = cell * 8, colW = W / Math.max(1, boards.length);
+  boards.forEach((b, i) => {
+    const info = state.playerInfo[b.id] || {};
+    const ox = i * colW + (colW - gridW) / 2;
+    const turnMark = state.turn === b.id ? ' ◀ giliran' : '';
+    text(ctx, `${info.name || '?'}${turnMark}`, i * colW + colW / 2, 58, 16, info.color || '#fff');
+    text(ctx, 'Grid sendiri', i * colW + colW / 2, 84, 12, 'rgba(255,255,255,.65)', 'center', false);
+    drawLautGrid(ctx, ox, 96, cell, marksOf(b.incoming), cellsSet(b.sunkOwn));
+    text(ctx, 'Tembakan ke lawan', i * colW + colW / 2, 96 + gridW + 20, 12, 'rgba(255,255,255,.65)', 'center', false);
+    drawLautGrid(ctx, ox, 96 + gridW + 32, cell, marksOf(b.shots), null);
+    if (state.phase === 'placement') text(ctx, b.ready ? 'SIAP ✓' : `menyusun… ${b.placed}/12 sel`, i * colW + colW / 2, 96 + gridW * 2 + 52, 13, b.ready ? '#2ecc71' : 'rgba(255,255,255,.7)');
+  });
+}
+
+function drawLautPlayer(ctx, state, W, H) {
+  ctx.fillStyle = '#14232f'; ctx.fillRect(0, 0, W, H);
+  const myTurn = state.turn === state.me;
+  const status = state.phase === 'placement' ? 'Susun armadamu di panel bawah…'
+    : state.phase === 'battle' ? (myTurn ? 'Giliranmu — tap grid lawan!' : 'Menunggu lawan menembak…')
+    : (state.label || 'Selesai');
+  text(ctx, status, W / 2, 24, Math.min(20, W / 26), myTurn && state.phase === 'battle' ? '#bcf96b' : '#fff');
+  const cell = Math.max(16, Math.floor(Math.min(W * 0.94 / 8, (H - 130) / 17)));
+  const gridW = cell * 8, ox = (W - gridW) / 2;
+  text(ctx, 'GRID LAWAN', W / 2, 52, 13, '#f4ce6b');
+  const targetMarks = marksOf(state.myShots);
+  for (const s of state.oppSunk || []) for (const [x, y] of s.cells) targetMarks.set(`${x},${y}`, 'sunk');
+  drawLautGrid(ctx, ox, 64, cell, targetMarks, null);
+  const oy2 = 64 + gridW + 34;
+  text(ctx, 'GRID KAMU', W / 2, oy2 - 12, 13, '#7fd14f');
+  const ownMarks = marksOf(state.incoming);
+  const ownShips = new Map();
+  for (const s of state.myShips || []) s.cells.forEach(([x, y], ci) => ownShips.set(`${x},${y}`, s.hits[ci] ? (s.sunk ? 'sunk' : 'hit') : 'ship'));
+  // kapal sendiri: sel utuh digambar 'ship', yang kena masuk marks
+  const shipOnly = new Set([...ownShips.entries()].filter(([, v]) => v === 'ship').map(([k]) => k));
+  for (const [k, v] of ownShips) if (v !== 'ship') ownMarks.set(k, v);
+  drawLautGrid(ctx, ox, oy2, cell, ownMarks, shipOnly);
+}
+
 export function drawGame(ctx, state, W, H) {
   if (!state) return;
   if (state.game === 'push') drawPush(ctx, state, W, H, false);
   else if (state.game === 'quiz') drawQuiz(ctx, state, W, H, false);
   else if (state.game === 'reaction') drawReaction(ctx, state, W, H, false);
+  else if (state.game === 'laut') { if (state.view === 'player') drawLautPlayer(ctx, state, W, H); else drawLautSpectator(ctx, state, W, H); }
 }
 
-export function drawMini(ctx, state, W, H) {
+export function drawMini(ctx, state, W, H, ownId = null) {
   if (!state) { ctx.fillStyle = '#17202b'; ctx.fillRect(0, 0, W, H); text(ctx, 'Menunggu ronde…', W / 2, H / 2, 14, 'rgba(255,255,255,.7)', 'center', false); return; }
   if (state.game === 'push') drawPush(ctx, state, W, H, true);
   else if (state.game === 'quiz') drawQuiz(ctx, state, W, H, true);
   else if (state.game === 'reaction') drawReaction(ctx, state, W, H, true);
+  else if (state.game === 'laut') drawLautPlayer(ctx, state, W, H);
 }
 
 export { COLORS };

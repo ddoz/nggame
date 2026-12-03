@@ -92,3 +92,23 @@ Ketahanan koneksi: pemain reconnect otomatis pakai **rejoin key** (id & skor dip
 - **B2B / event**: room white-label, bank soal custom untuk kuis kantor/sekolah, mode turnamen bracket.
 - Rate-limit & moderasi nama panggilan, room cleanup terjadwal, statistik/leaderboard persisten (DB).
 - PWA (manifest + service worker) dan dukungan Chromecast untuk layar host.
+
+## Deploy ke VPS (biar bisa dimainkan dari HP)
+
+Server lokal (`localhost:3100`) tidak bisa dibuka dari HP. Deploy ke VPS:
+
+```bash
+# 1. Dari Mac, kirim kode ke VPS (ganti IP & path sesuai VPS)
+rsync -avz --exclude node_modules --exclude server.log . root@IP-VPS:/opt/mainbareng/
+
+# 2. Di VPS (terminal sendiri — SSH dari VM ini ke VPS tidak bisa)
+cd /opt/mainbareng
+sudo bash deploy/install.sh mainbareng.contoh.id   # ganti dengan subdomain asli
+#    tanpa domain: sudo bash deploy/install.sh     (akses via http://IP-VPS:3100)
+
+# 3. Cek
+systemctl status mainbareng
+curl http://127.0.0.1:3100/api/health
+```
+
+Yang disiapkan `deploy/` (sudah dicek sintaksnya): `install.sh` (Node 20 + `npm ci` + systemd + nginx + certbot), `mainbareng.service`, template `nginx-mainbareng.conf` (proxy + header Upgrade WebSocket + timeout 1 jam). Catatan: DNS subdomain harus sudah mengarah ke IP VPS sebelum certbot dijalankan; update kode = rsync ulang + `systemctl restart mainbareng`.

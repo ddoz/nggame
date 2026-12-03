@@ -1,0 +1,18 @@
+[Unit]
+Description=MainBareng — party game server (Node + WebSocket)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mainbareng
+ExecStart=/usr/bin/node server.js
+Environment=PORT=3100
+Restart=always
+RestartSec=3
+# Satu proses, semua room di memori — jangan jalankan 2 instance di port yang sama.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

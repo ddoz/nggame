@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta id="viewport" name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#bcf96b">
+<title>MainBareng · Main bareng temen, HP jadi controller</title>
+<meta name="description" content="Party game di browser: laptop/TV jadi layar host, HP jadi controller. Bisa 1 ruangan, bisa jarak jauh (mode remote). 2-8 pemain, tanpa install, tanpa akun.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- ============ LANDING ============ -->
+<main id="home">
+  <header class="brand">
+    <div class="logo">main<b>bareng</b></div>
+    <p class="tagline">Main bareng temen. HP jadi controller.</p>
+    <p class="sub">Buka di laptop atau TV, temen scan QR pakai HP. Nggak perlu install, nggak perlu akun. Bisa main jarak jauh juga — ada mode remote!</p>
+  </header>
+  <div class="actions">
+    <button id="host-cta" class="big-btn host"><b>Bikin room</b><small>Pencet ini di laptop / TV (jadi layar host)</small></button>
+    <button id="join-cta" class="big-btn join"><b>Gabung room</b><small>Dari HP, pakai kode room</small></button>
+  </div>
+  <ul class="facts"><li>2–8 pemain</li><li>Langsung di browser</li><li>Gratis</li><li>Mode lokal &amp; remote</li></ul>
+  <section class="games-preview">
+    <h2>3 game pembuka</h2>
+    <div id="preview-cards" class="cards"></div>
+  </section>
+</main>
+
+<!-- ============ DIALOG SETUP ============ -->
+<dialog id="setup">
+  <form id="setup-form" method="dialog">
+    <h2 id="setup-title">Bikin room</h2>
+    <p id="setup-desc"></p>
+    <label id="room-field" class="field hidden">Kode room
+      <input id="room-input" maxlength="6" autocomplete="off" autocapitalize="characters" placeholder="ABC123">
+    </label>
+    <label id="name-field" class="field hidden">Nama panggilan
+      <input id="name-input" maxlength="16" autocomplete="off" placeholder="Nama lu">
+    </label>
+    <p id="form-error" class="error"></p>
+    <div class="row">
+      <button type="button" id="setup-cancel" class="btn plain">Batal</button>
+      <button type="submit" id="setup-submit" class="btn hot">Bikin room</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ============ HOST VIEW ============ -->
+<main id="host-view" class="hidden">
+  <div class="room-top">
+    <div>
+      <div class="tag" id="host-game-label">ROOM</div>
+      <h2 id="host-title">Kumpulin temen dulu.</h2>
+      <p class="muted">Scan QR pakai HP, atau kirim link ke grup. Udah 2 orang? Langsung mulai.</p>
+    </div>
+    <div class="room-actions">
+      <button class="btn plain" id="fs-btn">Layar penuh</button>
+      <button class="btn plain" id="leave-host">Tutup room</button>
+    </div>
+  </div>
+
+  <div id="lobby" class="lobby">
+    <section class="panel join-panel">
+      <span class="tag">Scan pakai HP</span>
+      <img id="qr" alt="QR kode room" width="220" height="220">
+      <div class="code-label">Kode room</div>
+      <div class="room-code" id="room-code">------</div>
+      <button class="btn plain" id="copy-link">Salin link buat grup</button>
+      <small id="join-address"></small>
+    </section>
+    <section class="panel">
+      <span class="tag">Game ronde ini</span>
+      <div id="game-picker" class="picker"></div>
+      <div class="mode-row">
+        <span>Mode:</span>
+        <label><input type="radio" name="mode" value="lokal" checked> Lokal — 1 ruangan, host yang jalanin game</label>
+        <label><input type="radio" name="mode" value="remote"> Remote — jarak jauh, server yang jalanin, HP ada layar mini</label>
+      </div>
+      <p id="game-rules" class="rules"></p>
+      <h3>Yang udah masuk (<span id="player-count">0</span>/8)</h3>
+      <div id="player-list" class="players"></div>
+      <div id="championship-lobby" class="champ"></div>
+      <button class="btn hot big" id="start-btn" disabled>Mulai ronde</button>
+      <p class="muted" id="start-hint">Butuh minimal 2 pemain.</p>
+    </section>
+  </div>
+
+  <div id="stage" class="hidden">
+    <div class="stage-wrap">
+      <canvas id="game-canvas" width="960" height="600"></canvas>
+      <div id="countdown" class="countdown hidden">3</div>
+      <div id="reactions-host" class="reactions-layer"></div>
+    </div>
+  </div>
+
+  <div id="result" class="hidden panel result-panel">
+    <h2 id="winner-label">Menang!</h2>
+    <div class="result-cols">
+      <div><h3>Hasil ronde</h3><div id="round-ranking"></div></div>
+      <div><h3>🏆 Skor kejuaraan (antar-ronde)</h3><div id="champ-ranking"></div></div>
+    </div>
+    <div class="row">
+      <button class="btn hot" id="rematch-btn">Rematch</button>
+      <button class="btn plain" id="back-lobby-btn">Kembali ke lobby</button>
+    </div>
+  </div>
+</main>
+
+<!-- ============ CONTROLLER (HP) ============ -->
+<main id="controller" class="hidden">
+  <div id="conn-banner" class="conn-banner hidden">Koneksi putus… lagi nyambung lagi</div>
+  <header class="ctrl-head">
+    <span class="dot" id="ctrl-swatch"></span>
+    <b id="ctrl-name">Pemain</b>
+    <span class="muted" id="ctrl-room"></span>
+  </header>
+  <p id="ctrl-status" class="ctrl-status">Udah masuk. Cek nama lu di layar host.</p>
+  <canvas id="mini-canvas" width="640" height="300" class="hidden"></canvas>
+  <div id="ctrl-result" class="ctrl-result hidden"></div>
+
+  <div id="controls" class="controls">
+    <div id="stick-zone" class="stick-zone hidden">
+      <div id="stick-base" class="stick-base hidden"><div id="stick-knob" class="stick-knob"></div></div>
+      <p class="stick-hint">Tempel jempol di sini buat gerak</p>
+    </div>
+    <div id="action-zone" class="action-zone hidden"></div>
+    <div id="choice-zone" class="choice-zone hidden"></div>
+  </div>
+
+  <div class="react-bar" id="react-bar">
+    <button data-emoji="😂">😂</button><button data-emoji="🔥">🔥</button>
+    <button data-emoji="😱">😱</button><button data-emoji="👏">👏</button><button data-emoji="❤️">❤️</button>
+  </div>
+  <button class="btn plain small" id="leave-player">Keluar room</button>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<div id="reactions-float"></div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

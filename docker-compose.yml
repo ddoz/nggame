@@ -1,0 +1,11 @@
+services:
+  nggame:
+    build: .
+    image: nggame:latest
+    container_name: nggame
+    restart: unless-stopped
+    ports:
+      - "3057:3057"
+    environment:
+      PORT: "3057"
+      NODE_ENV: production

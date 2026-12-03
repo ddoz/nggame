@@ -11,6 +11,23 @@ npm start          # http://localhost:3100  (override: PORT=8080 npm start)
 npm test           # e2e (port 3101) + test HP-HP/Perang Laut (port 3102)
 ```
 
+### Docker (port 3057)
+
+```bash
+docker compose up -d --build     # jalan di http://localhost:3057
+docker compose logs -f           # lihat log
+docker compose down              # berhenti
+```
+
+Tanpa compose:
+
+```bash
+docker build -t nggame .
+docker run -d --name nggame -p 3057:3057 nggame
+```
+
+Di dalam container aplikasi mendengarkan port **3057** (`ENV PORT=3057`, `EXPOSE 3057`); di luar Docker default-nya tetap 3100. Healthcheck container memanggil `GET /api/health`. Di belakang reverse proxy (nginx dsb.), arahkan upstream ke `127.0.0.1:3057` dan jangan lupa header Upgrade untuk WebSocket.
+
 Cara main (mode host):
 1. Di laptop/TV klik **Bikin room** → muncul QR + kode room.
 2. Teman scan QR (atau buka link `/?room=KODE`, atau ketik kode) di HP, isi nama panggilan.

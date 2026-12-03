@@ -1,4 +1,4 @@
-# MainBareng — MVP
+# NGGame — MVP
 
 Platform party game di browser, mirip GameBareng tapi **remote-first**.
 Satu layar host (laptop/TV), HP tiap pemain jadi controller lewat QR / kode room 6 karakter. Tanpa install, tanpa akun — cukup nickname. 2–8 pemain.

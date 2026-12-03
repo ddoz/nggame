@@ -1,4 +1,4 @@
-// MainBareng — E2E test (Node + ws)
+// NGGame — E2E test (Node + ws)
 // Simulasi: host bikin room, 2 pemain join, lalu SETIAP game dimainkan
 // di mode REMOTE (server-authoritative) sampai pesan result diterima,
 // dan mode LOKAL diuji relay input -> host + result dari host.

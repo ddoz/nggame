@@ -99,16 +99,16 @@ Server lokal (`localhost:3100`) tidak bisa dibuka dari HP. Deploy ke VPS:
 
 ```bash
 # 1. Dari Mac, kirim kode ke VPS (ganti IP & path sesuai VPS)
-rsync -avz --exclude node_modules --exclude server.log . root@IP-VPS:/opt/mainbareng/
+rsync -avz --exclude node_modules --exclude server.log . root@IP-VPS:/opt/nggame/
 
 # 2. Di VPS (terminal sendiri — SSH dari VM ini ke VPS tidak bisa)
-cd /opt/mainbareng
-sudo bash deploy/install.sh mainbareng.contoh.id   # ganti dengan subdomain asli
+cd /opt/nggame
+sudo bash deploy/install.sh nggame.contoh.id   # ganti dengan subdomain asli
 #    tanpa domain: sudo bash deploy/install.sh     (akses via http://IP-VPS:3100)
 
 # 3. Cek
-systemctl status mainbareng
+systemctl status nggame
 curl http://127.0.0.1:3100/api/health
 ```
 
-Yang disiapkan `deploy/` (sudah dicek sintaksnya): `install.sh` (Node 20 + `npm ci` + systemd + nginx + certbot), `mainbareng.service`, template `nginx-mainbareng.conf` (proxy + header Upgrade WebSocket + timeout 1 jam). Catatan: DNS subdomain harus sudah mengarah ke IP VPS sebelum certbot dijalankan; update kode = rsync ulang + `systemctl restart mainbareng`.
+Yang disiapkan `deploy/` (sudah dicek sintaksnya): `install.sh` (Node 20 + `npm ci` + systemd + nginx + certbot), `nggame.service`, template `nginx-nggame.conf` (proxy + header Upgrade WebSocket + timeout 1 jam). Catatan: DNS subdomain harus sudah mengarah ke IP VPS sebelum certbot dijalankan; update kode = rsync ulang + `systemctl restart nggame`.

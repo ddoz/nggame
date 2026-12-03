@@ -1,11 +1,11 @@
 [Unit]
-Description=MainBareng — party game server (Node + WebSocket)
+Description=NGGame — party game server (Node + WebSocket)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/mainbareng
+WorkingDirectory=/opt/nggame
 ExecStart=/usr/bin/node server.js
 Environment=PORT=3100
 Restart=always

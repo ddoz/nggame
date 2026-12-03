@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install MainBareng di VPS Ubuntu/Debian — jalankan sebagai root, dari DALAM folder app
-# (mis. /opt/mainbareng setelah di-rsync dari Mac).
-#   sudo bash deploy/install.sh mainbareng.contoh.id
+# Install NGGame di VPS Ubuntu/Debian — jalankan sebagai root, dari DALAM folder app
+# (mis. /opt/nggame setelah di-rsync dari Mac).
+#   sudo bash deploy/install.sh nggame.contoh.id
 # Domain boleh dikosongkan: kalau kosong, nginx hanya listen di IP (tanpa HTTPS).
 set -euo pipefail
 
@@ -28,23 +28,23 @@ cd "$APP_DIR"
 npm ci --omit=dev
 
 echo "== systemd =="
-cp deploy/mainbareng.service /etc/systemd/system/mainbareng.service
-sed -i "s|/opt/mainbareng|$APP_DIR|g" /etc/systemd/system/mainbareng.service
+cp deploy/nggame.service /etc/systemd/system/nggame.service
+sed -i "s|/opt/nggame|$APP_DIR|g" /etc/systemd/system/nggame.service
 systemctl daemon-reload
-systemctl enable --now mainbareng
+systemctl enable --now nggame
 sleep 1
-systemctl status mainbareng --no-pager | head -n 15
+systemctl status nggame --no-pager | head -n 15
 curl -sf http://127.0.0.1:3100/api/health && echo " <- health OK (port 3100)"
 
 if [ -n "$DOMAIN" ]; then
   echo "== nginx + HTTPS ($DOMAIN) =="
   apt-get install -y nginx certbot python3-certbot-nginx
-  sed "s/___DOMAIN___/$DOMAIN/g" deploy/nginx-mainbareng.conf > "/etc/nginx/sites-available/mainbareng"
-  ln -sf /etc/nginx/sites-available/mainbareng /etc/nginx/sites-enabled/mainbareng
+  sed "s/___DOMAIN___/$DOMAIN/g" deploy/nginx-nggame.conf > "/etc/nginx/sites-available/nggame"
+  ln -sf /etc/nginx/sites-available/nggame /etc/nginx/sites-enabled/nggame
   nginx -t && systemctl reload nginx
   certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect || echo "WARN: certbot gagal — cek DNS $DOMAIN sudah mengarah ke VPS ini, lalu jalankan: certbot --nginx -d $DOMAIN"
   echo "Selesai: https://$DOMAIN"
 else
   echo "Selesai (tanpa domain): http://IP-VPS:3100 — pasang nginx + domain bila mau HTTPS."
-  echo "Template nginx ada di deploy/nginx-mainbareng.conf (ganti ___DOMAIN___)."
+  echo "Template nginx ada di deploy/nginx-nggame.conf (ganti ___DOMAIN___)."
 fi

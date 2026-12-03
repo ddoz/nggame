@@ -1,4 +1,4 @@
-// MainBareng — Client (host + controller dalam satu halaman)
+// NGGame — Client (host + controller dalam satu halaman)
 // Vanilla JS ES Modules + Canvas 2D. Logika game: shared/games.js.
 import { GAMES, gameMeta, createGame, stepGame } from './shared/games.js';
 import { drawGame, drawMini } from './draw.js';

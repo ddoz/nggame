@@ -1,5 +1,5 @@
 // ============================================================
-// MainBareng — Server (Node murni + ws + qrcode saja)
+// NGGame — Server (Node murni + ws + qrcode saja)
 // - HTTP static dari public/
 // - POST /api/create -> bikin room {id, token}
 // - GET  /api/qr/:roomId -> QR SVG ke link gabung
@@ -300,5 +300,5 @@ setInterval(() => {
 }, 4000);
 
 server.listen(PORT, () => {
-  console.log(`MainBareng jalan di http://localhost:${PORT}`);
+  console.log(`NGGame jalan di http://localhost:${PORT}`);
 });

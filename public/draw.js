@@ -1,4 +1,4 @@
-// MainBareng — Rendering Canvas (host layar besar + mini-view di HP)
+// NGGame — Rendering Canvas (host layar besar + mini-view di HP)
 // Hanya di client. Logika game ada di shared/games.js.
 import { COLORS } from './shared/games.js';
 

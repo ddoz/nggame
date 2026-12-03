@@ -1,5 +1,5 @@
 // ============================================================
-// MainBareng — Shared Game Logic (dipakai browser DAN server)
+// NGGame — Shared Game Logic (dipakai browser DAN server)
 // Logika murni: TANPA DOM, TANPA Canvas, TANPA WebSocket.
 // Tiap game mengekspor meta + create(players, opts) + step(state, inputs, dt).
 //
